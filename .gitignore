@@ -1,0 +1,7 @@
+/target/
+.worktrees/
+*.log
+.env
+.env.local
+registry.json
+app-registry.json
