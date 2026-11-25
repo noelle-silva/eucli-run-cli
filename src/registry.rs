@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 
 use crate::error::{EucliRunError, Result};
-use crate::manifest::CANDIDATE_MANIFESTS;
+use crate::manifest::{discover_manifest, load_manifest};
 use crate::types::{
     ImportSummary, RegisterOutcome, RegistryFile, RepoEntry, RepoInspection, ResolvedRepo,
     REGISTRY_VERSION,
@@ -267,28 +267,9 @@ fn inspect_repo(id: &str, entry: &RepoEntry) -> RepoInspection {
 
 /// Resolves one entry and counts its actions, failing fast on the first problem.
 fn inspect_entry(entry: &RepoEntry) -> Result<(PathBuf, usize)> {
-    let root_dir = PathBuf::from(&entry.path);
-    if !root_dir.is_dir() {
-        return Err(EucliRunError::RepoDirNotFound(entry.path.clone()));
-    }
-
-    let root_dir = normalize_lexical(&root_dir);
-    let manifest_path = locate_manifest_path(&root_dir, entry.manifest.as_deref())?;
-    let manifest = read_manifest_object(&manifest_path)?;
-    let actions_count = count_manifest_actions(&manifest_path, &manifest)?;
+    let manifest_path = discover_manifest(Path::new(&entry.path), entry.manifest.as_deref())?;
+    let actions_count = load_manifest(&manifest_path)?.actions.len();
     Ok((manifest_path, actions_count))
-}
-
-/// Counts the entries of the manifest `actions` object.
-fn count_manifest_actions(manifest_path: &Path, manifest: &Value) -> Result<usize> {
-    match manifest.get("actions") {
-        None | Some(Value::Null) => Ok(0),
-        Some(Value::Object(actions)) => Ok(actions.len()),
-        Some(_) => Err(invalid_manifest(
-            manifest_path,
-            "`actions` must be a JSON object",
-        )),
-    }
 }
 
 /// Validates one legacy app entry and converts it into a registry entry.
@@ -319,65 +300,14 @@ fn legacy_app_entry(id: &str, raw_path: &Value, legacy_file: &Path) -> Result<Re
     })
 }
 
-/// Verifies that a repository exposes a readable manifest that is a JSON object.
+/// Discovers and fully validates the manifest a repository must expose on register.
 fn verify_repo_manifest_exists(
     repo_root: &Path,
     explicit_manifest: Option<&str>,
 ) -> Result<PathBuf> {
-    let manifest_path = locate_manifest_path(repo_root, explicit_manifest)?;
-    read_manifest_object(&manifest_path)?;
+    let manifest_path = discover_manifest(repo_root, explicit_manifest)?;
+    load_manifest(&manifest_path)?;
     Ok(manifest_path)
-}
-
-/// Locates a manifest file following the explicit override and candidate order.
-fn locate_manifest_path(repo_root: &Path, explicit_manifest: Option<&str>) -> Result<PathBuf> {
-    if let Some(raw) = explicit_manifest {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(EucliRunError::ManifestNotFound(
-                repo_root.display().to_string(),
-            ));
-        }
-
-        let candidate = Path::new(trimmed);
-        let resolved = if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            repo_root.join(candidate)
-        };
-        let resolved = normalize_lexical(&resolved);
-        return if resolved.is_file() {
-            Ok(resolved)
-        } else {
-            Err(EucliRunError::ManifestNotFound(
-                repo_root.display().to_string(),
-            ))
-        };
-    }
-
-    for relative in CANDIDATE_MANIFESTS {
-        let candidate = normalize_lexical(&repo_root.join(relative));
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err(EucliRunError::ManifestNotFound(
-        repo_root.display().to_string(),
-    ))
-}
-
-/// Reads a manifest file and asserts that its top-level JSON value is an object.
-fn read_manifest_object(manifest_path: &Path) -> Result<Value> {
-    let text = read_text(manifest_path, "action manifest")?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|error| invalid_manifest(manifest_path, format!("invalid JSON: {error}")))?;
-    if !value.is_object() {
-        return Err(invalid_manifest(
-            manifest_path,
-            "top-level JSON value must be an object",
-        ));
-    }
-    Ok(value)
 }
 
 /// Collapses `.` and lexical `..` components without touching the filesystem.
@@ -421,14 +351,6 @@ fn path_to_string(path: &Path) -> String {
 /// Builds an `InvalidRegistry` error with the offending file path.
 fn invalid_registry(path: &Path, message: impl Into<String>) -> EucliRunError {
     EucliRunError::InvalidRegistry {
-        path: path.display().to_string(),
-        message: message.into(),
-    }
-}
-
-/// Builds an `InvalidManifest` error with the offending file path.
-fn invalid_manifest(path: &Path, message: impl Into<String>) -> EucliRunError {
-    EucliRunError::InvalidManifest {
         path: path.display().to_string(),
         message: message.into(),
     }
