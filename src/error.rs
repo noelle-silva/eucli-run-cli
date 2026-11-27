@@ -26,8 +26,8 @@ pub enum EucliRunError {
     EmptyActionCommand(String),
     #[error("failed to execute action: {0}")]
     ExecutionFailed(String),
-    #[error("cannot determine default config directory")]
-    ConfigDirNotFound,
+    #[error("cannot determine executable directory for portable registry")]
+    ExeDirNotFound,
     #[error("io error ({context}): {source}")]
     Io {
         context: String,

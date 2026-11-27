@@ -87,6 +87,37 @@ impl Harness {
     }
 }
 
+/// Copies the compiled binary into `dir`, returning the copy's path.
+///
+/// Portable mode resolves the registry from the running executable's directory,
+/// so the copy becomes a portable deployment with its own registry.
+fn copy_binary_into(dir: &Path) -> PathBuf {
+    let file_name = if cfg!(windows) {
+        "eucli-run.exe"
+    } else {
+        "eucli-run"
+    };
+    let target = dir.join(file_name);
+    fs::copy(BIN, &target).expect("copy compiled binary");
+    target
+}
+
+/// Runs a portable binary with legacy config environment variables pointed at decoys.
+///
+/// `APPDATA`/`HOME` are stripped and the former `EUCLI_RUN_*` overrides are set to
+/// decoy paths, proving the portable registry never depends on them.
+fn run_portable(binary: &Path, cwd: &Path, decoys: &Path, args: &[&str]) -> Output {
+    Command::new(binary)
+        .args(args)
+        .current_dir(cwd)
+        .env_remove("APPDATA")
+        .env_remove("HOME")
+        .env("EUCLI_RUN_REGISTRY", decoys.join("env-registry.json"))
+        .env("EUCLI_RUN_CONFIG_DIR", decoys.join("env-config"))
+        .output()
+        .expect("spawn portable eucli-run")
+}
+
 /// Renders a path for use as a command-line argument.
 fn path_arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -135,9 +166,8 @@ fn receipt_line(stdout: &str, prefix: &str) -> Value {
 /// Decodes a receipt emitted as the entire stdout in `--json` mode.
 #[track_caller]
 fn receipt_document(stdout: &str) -> Value {
-    serde_json::from_str(stdout.trim()).unwrap_or_else(|error| {
-        panic!("stdout is not a single JSON receipt ({error}):\n{stdout}")
-    })
+    serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|error| panic!("stdout is not a single JSON receipt ({error}):\n{stdout}"))
 }
 
 #[track_caller]
@@ -157,7 +187,9 @@ fn assert_failed_receipt(receipt: &Value, repo: &str, action: &str, error_fragme
     assert_eq!(receipt["action"], action);
     assert_eq!(receipt["status"], "failed");
     assert_eq!(receipt["exitCode"], Value::Null);
-    let error = receipt["error"].as_str().expect("receipt error is a string");
+    let error = receipt["error"]
+        .as_str()
+        .expect("receipt error is a string");
     assert!(
         error.contains(error_fragment),
         "expected receipt error containing {error_fragment:?}, got {error:?}"
@@ -234,7 +266,10 @@ fn register_list_path_actions_and_unregister_round_trip() {
     assert!(text.contains(&format!("Registry: {}", harness.registry.display())));
     assert!(text.contains("Repositories: 1"));
     assert!(
-        text.contains(&format!("[OK]  alpha-repo  {} (3 actions)", second.display())),
+        text.contains(&format!(
+            "[OK]  alpha-repo  {} (3 actions)",
+            second.display()
+        )),
         "unexpected list output:\n{text}"
     );
 
@@ -262,10 +297,7 @@ fn register_list_path_actions_and_unregister_round_trip() {
 
     let output = harness.run(&["actions", "alpha-repo"]);
     assert_success(&output);
-    let lines: Vec<String> = stdout_text(&output)
-        .lines()
-        .map(str::to_string)
-        .collect();
+    let lines: Vec<String> = stdout_text(&output).lines().map(str::to_string).collect();
     assert_eq!(
         lines,
         [
@@ -337,16 +369,16 @@ fn run_streams_output_and_supports_every_receipt_mode() {
     let text = stdout_text(&output);
     assert!(text.contains(CUSTOM_RECEIPT_PREFIX));
     assert!(!text.contains(DEFAULT_RECEIPT_PREFIX));
-    assert_succeeded_receipt(
-        &receipt_line(&text, CUSTOM_RECEIPT_PREFIX),
-        "demo",
-        "hello",
-    );
+    assert_succeeded_receipt(&receipt_line(&text, CUSTOM_RECEIPT_PREFIX), "demo", "hello");
 
     let output = harness.run(&["run", "demo", "package", "--json"]);
     assert_success(&output);
     let text = stdout_text(&output);
-    assert_eq!(text.trim().lines().count(), 1, "raw stdout must be suppressed");
+    assert_eq!(
+        text.trim().lines().count(),
+        1,
+        "raw stdout must be suppressed"
+    );
     let receipt = receipt_document(&text);
     assert_succeeded_receipt(&receipt, "demo", "package");
     assert_eq!(receipt["data"]["result"]["zipPath"], "out/app.zip");
@@ -444,7 +476,10 @@ fn legacy_fast_window_repository_is_discovered_and_runs_from_protocol_directory(
     assert_eq!(receipt["data"]["artifact"]["path"], "out/app.zip");
     assert_eq!(receipt["data"]["artifact"]["name"], "app.zip");
     assert_eq!(
-        receipt["data"]["artifact"].as_object().expect("artifact").len(),
+        receipt["data"]["artifact"]
+            .as_object()
+            .expect("artifact")
+            .len(),
         2
     );
 
@@ -566,8 +601,14 @@ fn broken_registered_repository_makes_list_exit_non_zero() {
     let output = harness.run(&["list"]);
     assert_exit_code(&output, 1);
     let text = stdout_text(&output);
-    assert!(text.contains("[OK]  healthy"), "unexpected list output:\n{text}");
-    assert!(text.contains("[ERR] broken"), "unexpected list output:\n{text}");
+    assert!(
+        text.contains("[OK]  healthy"),
+        "unexpected list output:\n{text}"
+    );
+    assert!(
+        text.contains("[ERR] broken"),
+        "unexpected list output:\n{text}"
+    );
     assert!(
         text.contains("repository directory does not exist"),
         "unexpected list output:\n{text}"
@@ -629,8 +670,14 @@ fn import_legacy_non_strict_imports_valid_entries_and_warns_about_the_rest() {
     assert!(stdout_text(&output).contains("Imported 1 repository"));
 
     let stderr = stderr_text(&output);
-    assert!(stderr.contains("warning: skipped missing-repo"), "stderr:\n{stderr}");
-    assert!(stderr.contains("warning: skipped bad id"), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("warning: skipped missing-repo"),
+        "stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("warning: skipped bad id"),
+        "stderr:\n{stderr}"
+    );
 
     let registry = harness.registry_json();
     let repos = registry["repos"].as_object().expect("repos object");
@@ -700,4 +747,60 @@ fn commands_are_location_agnostic_when_run_from_an_unrelated_directory() {
         !elsewhere.join("marker.txt").exists(),
         "actions must run in the repository, not the caller directory"
     );
+}
+
+#[test]
+fn portable_mode_writes_registry_next_to_executable_ignoring_legacy_config_env() {
+    let portable = tempfile::tempdir().expect("create portable directory");
+    let binary = copy_binary_into(portable.path());
+    let expected_registry = portable.path().join("registry.json");
+
+    let workspace = tempfile::tempdir().expect("create fixture workspace");
+    let repo = workspace.path().join("demo");
+    fs::create_dir_all(&repo).expect("create repo directory");
+    fs::write(repo.join("eucli-run.json"), hello_manifest().to_string()).expect("write manifest");
+    let decoys = workspace.path().join("decoys");
+
+    let output = run_portable(
+        &binary,
+        workspace.path(),
+        &decoys,
+        &["register", "demo", &path_arg(&repo)],
+    );
+    assert_success(&output);
+    assert_eq!(
+        stdout_text(&output).trim_end(),
+        format!("Registered demo -> {}", repo.display())
+    );
+    assert!(
+        expected_registry.is_file(),
+        "registry.json must be created next to the copied executable"
+    );
+    assert!(
+        !decoys.exists(),
+        "legacy config environment variables must be ignored"
+    );
+
+    let output = run_portable(&binary, workspace.path(), &decoys, &["list"]);
+    assert_success(&output);
+    let text = stdout_text(&output);
+    assert!(
+        text.contains(&format!("Registry: {}", expected_registry.display())),
+        "unexpected list output:\n{text}"
+    );
+    assert!(text.contains("Repositories: 1"));
+
+    let output = run_portable(&binary, workspace.path(), &decoys, &["path", "demo"]);
+    assert_success(&output);
+    assert_eq!(stdout_text(&output).trim_end(), path_arg(&repo));
+    assert!(
+        !decoys.exists(),
+        "legacy config environment variables must be ignored"
+    );
+
+    let registry: Value = serde_json::from_str(
+        &fs::read_to_string(&expected_registry).expect("read portable registry file"),
+    )
+    .expect("portable registry file is JSON");
+    assert_eq!(registry["repos"]["demo"]["path"], path_arg(&repo));
 }

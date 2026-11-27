@@ -23,7 +23,7 @@ const CLI_NAME: &str = "eucli-run";
     about = "Repository-agnostic, location-agnostic command dispatch"
 )]
 pub struct Cli {
-    /// Registry file to use instead of the environment or platform default.
+    /// Registry file to use instead of the portable default next to the executable.
     #[arg(long, global = true, value_name = "PATH")]
     pub registry: Option<PathBuf>,
 
@@ -136,11 +136,9 @@ where
 fn dispatch(cli: Cli) -> Result<i32> {
     let registry_path = registry::resolve_registry_path(cli.registry.as_deref())?;
     match cli.command {
-        Commands::Register {
-            id,
-            path,
-            manifest,
-        } => handle_register(&registry_path, id, path, manifest),
+        Commands::Register { id, path, manifest } => {
+            handle_register(&registry_path, id, path, manifest)
+        }
         Commands::Unregister { id } => handle_unregister(&registry_path, &id),
         Commands::List { json } => handle_list(&registry_path, json),
         Commands::Path { id } => handle_path(&registry_path, &id),
@@ -176,8 +174,7 @@ fn handle_register(
     path: PathBuf,
     explicit_manifest: Option<String>,
 ) -> Result<i32> {
-    let outcome =
-        registry::register_repo(registry_path, &id, &path, explicit_manifest.as_deref())?;
+    let outcome = registry::register_repo(registry_path, &id, &path, explicit_manifest.as_deref())?;
     match outcome.previous_path {
         Some(previous) => println!(
             "Updated {}: {} -> {}",

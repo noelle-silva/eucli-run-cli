@@ -14,16 +14,17 @@ The installed binary is `eucli-run` (`eucli-run.exe` on Windows).
 
 ## Configuration
 
-The registry file is resolved with the following priority (highest first):
+`eucli-run` is fully portable: its configuration lives next to the executable. The registry file is resolved as:
 
-1. Global flag `--registry <PATH>`
-2. Environment variable `EUCLI_RUN_REGISTRY` (when set and non-empty)
-3. `<config_dir>/registry.json`, where `<config_dir>` is `EUCLI_RUN_CONFIG_DIR` (when set and non-empty), otherwise the platform config directory joined with `eucli-run` (e.g. `%APPDATA%\eucli-run` on Windows, `~/.config/eucli-run` on Unix).
+1. Global flag `--registry <PATH>`, when passed.
+2. Otherwise `registry.json` in the directory containing the running executable.
+
+No OS config directory (`%APPDATA%`, `~/.config`, …) and no environment variable is consulted. Copying the binary to another directory creates an independent instance with its own registry.
 
 ```powershell
-# Example: keep the registry next to a project
-$env:EUCLI_RUN_CONFIG_DIR = "E:\eucli-project\.state"
-eucli-run list
+# Example: portable instance whose registry sits beside the binary
+Copy-Item .\eucli-run.exe E:\tools\eucli-run\
+E:\tools\eucli-run\eucli-run.exe list   # reads E:\tools\eucli-run\registry.json
 ```
 
 ### Registry format (`registry.json`, v1)

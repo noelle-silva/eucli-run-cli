@@ -11,19 +11,23 @@ It replaces the old two-script architecture (`fast-window/.fast-window-dev-proto
 - Package name: `eucli-run-cli`
 - Binary name: `eucli-run` (Windows: `eucli-run.exe`)
 - Rust edition: `2021`
-- Dependencies: `clap` (derive), `serde` (derive), `serde_json`, `dirs`, `thiserror`, `uuid` (v4)
+- Dependencies: `clap` (derive), `serde` (derive), `serde_json`, `thiserror`, `uuid` (v4)
 - Dev-dependencies: `tempfile`
 
 ---
 
 ## 2. Registry & Config Resolution
 
-Registry file path resolution priority (highest first):
-1. Explicit CLI global flag `--registry <PATH>`
-2. Environment variable `EUCLI_RUN_REGISTRY` (if set and non-empty after trim)
-3. `<config_dir>/registry.json`, where `<config_dir>` is:
-   - Environment variable `EUCLI_RUN_CONFIG_DIR` (if set and non-empty after trim), else
-   - `dirs::config_dir().join("eucli-run")` (e.g., `%APPDATA%\eucli-run` on Windows, `~/.config/eucli-run` on Unix)
+`eucli-run` runs in **pure portable mode**: all configuration lives next to the executable. Registry file path resolution:
+
+1. Explicit CLI global flag `--registry <PATH>`, when passed.
+2. Otherwise `<dir_of_current_exe>/registry.json`, where `<dir_of_current_exe>` comes from `std::env::current_exe()?.parent()`.
+
+No OS config directory (`%APPDATA%`, `~/.config`, …) and no environment variable (`EUCLI_RUN_REGISTRY`, `EUCLI_RUN_CONFIG_DIR`, `APPDATA`, `HOME`) participates in resolution. Copying the binary to another directory creates an independent instance with its own registry.
+
+Failure modes:
+- `std::env::current_exe()` failure → `EucliRunError::Io { context: "locate current executable", source }`.
+- Executable path without a parent directory → `EucliRunError::ExeDirNotFound` (`cannot determine executable directory for portable registry`).
 
 ### `registry.json` Schema (v1)
 

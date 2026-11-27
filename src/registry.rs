@@ -21,26 +21,19 @@ pub fn is_safe_repo_id(id: &str) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-/// Resolves the active registry file path from flags, environment, and platform defaults.
+/// Resolves the active registry file path: the explicit flag when given,
+/// otherwise `registry.json` located next to the running executable.
 pub fn resolve_registry_path(explicit: Option<&Path>) -> Result<PathBuf> {
     if let Some(path) = explicit {
         return Ok(path.to_path_buf());
     }
 
-    if let Ok(value) = std::env::var("EUCLI_RUN_REGISTRY") {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
-        }
-    }
-
-    let config_dir = match std::env::var("EUCLI_RUN_CONFIG_DIR") {
-        Ok(value) if !value.trim().is_empty() => PathBuf::from(value.trim()),
-        _ => dirs::config_dir()
-            .ok_or(EucliRunError::ConfigDirNotFound)?
-            .join("eucli-run"),
-    };
-    Ok(config_dir.join("registry.json"))
+    let exe = std::env::current_exe().map_err(|source| EucliRunError::Io {
+        context: "locate current executable".to_string(),
+        source,
+    })?;
+    let exe_dir = exe.parent().ok_or(EucliRunError::ExeDirNotFound)?;
+    Ok(exe_dir.join("registry.json"))
 }
 
 /// Loads the registry file, returning an empty v1 registry when it does not exist.
@@ -423,6 +416,16 @@ mod tests {
             resolve_registry_path(Some(explicit.as_path())).expect("resolve path"),
             explicit
         );
+    }
+
+    #[test]
+    fn default_registry_path_sits_next_to_the_executable() {
+        let exe = std::env::current_exe().expect("locate current executable");
+        let exe_dir = exe.parent().expect("executable directory");
+
+        let resolved = resolve_registry_path(None).expect("resolve default path");
+        assert_eq!(resolved.file_name().expect("file name"), "registry.json");
+        assert_eq!(resolved.parent().expect("parent directory"), exe_dir);
     }
 
     #[test]
