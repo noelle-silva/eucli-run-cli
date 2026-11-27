@@ -11,8 +11,8 @@ use tempfile::TempDir;
 const BIN: &str = env!("CARGO_BIN_EXE_eucli-run");
 /// Default receipt line prefix.
 const DEFAULT_RECEIPT_PREFIX: &str = "EUCLI-RUN-RECEIPT: ";
-/// Overridden receipt line prefix used by the FastWindow compatibility flow.
-const CUSTOM_RECEIPT_PREFIX: &str = "FAST-WINDOW-DEV-RECEIPT: ";
+/// Overridden receipt line prefix used to prove the prefix flag is honoured.
+const CUSTOM_RECEIPT_PREFIX: &str = "CUSTOM-RECEIPT: ";
 /// Exit code used by the failing action fixture.
 const FAIL_EXIT_CODE: i32 = 3;
 
@@ -410,19 +410,19 @@ fn receipt_starts_on_a_fresh_line_after_unterminated_stdout() {
 }
 
 #[test]
-fn legacy_fast_window_repository_is_discovered_and_runs_from_protocol_directory() {
+fn explicit_manifest_with_custom_path_and_unknown_extension_keys_runs_normally() {
     let harness = Harness::new();
-    let repo = harness.root().join("legacy-app");
-    let protocol_dir = repo.join(".fast-window-dev-protocol");
-    fs::create_dir_all(&protocol_dir).expect("create protocol directory");
-    let legacy_manifest = json!({
-        "$comment": "legacy protocol dictionary",
-        "runner": "node",
+    let repo = harness.root().join("custom-app");
+    let manifest_dir = repo.join("custom");
+    fs::create_dir_all(&manifest_dir).expect("create custom manifest directory");
+    let custom_manifest = json!({
+        "$comment": "unknown extension keys are ignored",
+        "customMeta": true,
         "actions": {
             "helloworld": "echo helloworld",
             "package": {
                 "command": JSON_RESULT_COMMAND,
-                "storePackage": true,
+                "customFlag": true,
                 "artifact": {
                     "path": "zipPath",
                     "name": "manifest.archive.name",
@@ -433,16 +433,22 @@ fn legacy_fast_window_repository_is_discovered_and_runs_from_protocol_directory(
         }
     });
     fs::write(
-        protocol_dir.join("fast-window-dev-protocol.json"),
-        legacy_manifest.to_string(),
+        manifest_dir.join("actions.json"),
+        custom_manifest.to_string(),
     )
-    .expect("write legacy manifest");
+    .expect("write custom manifest");
 
-    let output = harness.run(&["register", "legacy", &path_arg(&repo)]);
+    let output = harness.run(&[
+        "register",
+        "custom",
+        &path_arg(&repo),
+        "--manifest",
+        "custom/actions.json",
+    ]);
     assert_success(&output);
     assert_eq!(
         stdout_text(&output).trim_end(),
-        format!("Registered legacy -> {}", repo.display())
+        format!("Registered custom -> {}", repo.display())
     );
 
     let output = harness.run(&["list", "--json"]);
@@ -454,9 +460,9 @@ fn legacy_fast_window_repository_is_discovered_and_runs_from_protocol_directory(
     assert!(inspections[0]["manifest"]
         .as_str()
         .expect("manifest path")
-        .ends_with("fast-window-dev-protocol.json"));
+        .ends_with("actions.json"));
 
-    let output = harness.run(&["actions", "legacy", "--json"]);
+    let output = harness.run(&["actions", "custom", "--json"]);
     assert_success(&output);
     let actions: Value = serde_json::from_str(stdout_text(&output).trim())
         .expect("actions --json emits a JSON document");
@@ -468,10 +474,10 @@ fn legacy_fast_window_repository_is_discovered_and_runs_from_protocol_directory(
         .collect();
     assert_eq!(names, ["helloworld", "marker", "package"]);
 
-    let output = harness.run(&["run", "legacy", "package", "--json"]);
+    let output = harness.run(&["run", "custom", "package", "--json"]);
     assert_success(&output);
     let receipt = receipt_document(&stdout_text(&output));
-    assert_succeeded_receipt(&receipt, "legacy", "package");
+    assert_succeeded_receipt(&receipt, "custom", "package");
     assert_eq!(receipt["data"]["result"]["zipPath"], "out/app.zip");
     assert_eq!(receipt["data"]["artifact"]["path"], "out/app.zip");
     assert_eq!(receipt["data"]["artifact"]["name"], "app.zip");
@@ -483,20 +489,20 @@ fn legacy_fast_window_repository_is_discovered_and_runs_from_protocol_directory(
         2
     );
 
-    let output = harness.run(&["run", "legacy", "marker"]);
+    let output = harness.run(&["run", "custom", "marker"]);
     assert_success(&output);
     assert!(
-        protocol_dir.join("marker.txt").is_file(),
-        "action must run with the protocol directory as its cwd"
+        manifest_dir.join("marker.txt").is_file(),
+        "action must run with the explicit manifest's directory as its cwd"
     );
     assert!(!repo.join("marker.txt").exists());
 
-    let output = harness.run(&["run", "legacy", "helloworld", "--receipt"]);
+    let output = harness.run(&["run", "custom", "helloworld", "--receipt"]);
     assert_success(&output);
     assert_eq!(stdout_text(&output).lines().next(), Some("helloworld"));
     assert_succeeded_receipt(
         &receipt_line(&stdout_text(&output), DEFAULT_RECEIPT_PREFIX),
-        "legacy",
+        "custom",
         "helloworld",
     );
 }
@@ -648,76 +654,6 @@ fn register_rejects_malformed_action_dictionaries_without_writing() {
     assert_exit_code(&output, 1);
     assert!(stderr_text(&output).contains("eucli-run: invalid action manifest"));
     assert!(!harness.registry.exists(), "registry must not be written");
-}
-
-#[test]
-fn import_legacy_non_strict_imports_valid_entries_and_warns_about_the_rest() {
-    let harness = Harness::new();
-    let valid = harness.create_repo("valid", &hello_manifest());
-    let missing = harness.root().join("missing");
-    let legacy_file = harness.root().join("app-registry.json");
-    let legacy = json!({
-        "apps": {
-            "valid-repo": path_arg(&valid),
-            "missing-repo": path_arg(&missing),
-            "bad id": path_arg(&valid)
-        }
-    });
-    fs::write(&legacy_file, legacy.to_string()).expect("write legacy registry");
-
-    let output = harness.run(&["import-legacy", &path_arg(&legacy_file)]);
-    assert_success(&output);
-    assert!(stdout_text(&output).contains("Imported 1 repository"));
-
-    let stderr = stderr_text(&output);
-    assert!(
-        stderr.contains("warning: skipped missing-repo"),
-        "stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("warning: skipped bad id"),
-        "stderr:\n{stderr}"
-    );
-
-    let registry = harness.registry_json();
-    let repos = registry["repos"].as_object().expect("repos object");
-    assert_eq!(repos.len(), 1);
-    assert_eq!(repos["valid-repo"]["path"], path_arg(&valid));
-    assert_eq!(repos["valid-repo"]["manifest"], Value::Null);
-
-    let output = harness.run(&["run", "valid-repo", "hello"]);
-    assert_success(&output);
-    assert_eq!(stdout_text(&output).trim_end(), "hello");
-}
-
-#[test]
-fn import_legacy_strict_mode_fails_without_writing_and_succeeds_on_clean_input() {
-    let harness = Harness::new();
-    let valid = harness.create_repo("valid", &hello_manifest());
-    let missing = harness.root().join("missing");
-    let legacy_file = harness.root().join("app-registry.json");
-    let legacy = json!({
-        "apps": {
-            "valid-repo": path_arg(&valid),
-            "missing-repo": path_arg(&missing)
-        }
-    });
-    fs::write(&legacy_file, legacy.to_string()).expect("write legacy registry");
-
-    let output = harness.run(&["import-legacy", &path_arg(&legacy_file), "--strict"]);
-    assert_exit_code(&output, 1);
-    assert!(stderr_text(&output).contains("eucli-run: repository directory does not exist"));
-    assert!(!harness.registry.exists(), "registry must not be written");
-
-    let clean_legacy = json!({ "apps": { "valid-repo": path_arg(&valid) } });
-    fs::write(&legacy_file, clean_legacy.to_string()).expect("write clean legacy registry");
-    let output = harness.run(&["import-legacy", &path_arg(&legacy_file), "--strict"]);
-    assert_success(&output);
-    assert!(stdout_text(&output).contains("Imported 1 repository"));
-    assert_eq!(
-        harness.registry_json()["repos"]["valid-repo"]["path"],
-        path_arg(&valid)
-    );
 }
 
 #[test]

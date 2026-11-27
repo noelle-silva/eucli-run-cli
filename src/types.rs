@@ -58,14 +58,6 @@ pub struct RepoInspection {
     pub error: Option<String>,
 }
 
-/// Summary of a legacy registry import.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportSummary {
-    pub imported: Vec<String>,
-    pub skipped: Vec<(String, String)>,
-}
-
 /// One executable action parsed from a repository manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionDef {

@@ -88,14 +88,6 @@ pub enum Commands {
         #[arg(last = true, value_name = "EXTRA_ARGS")]
         extra_args: Vec<String>,
     },
-    /// Import a legacy `app-registry.json` file.
-    ImportLegacy {
-        /// Path to the legacy registry file.
-        file: PathBuf,
-        /// Fail without writing when any entry is invalid.
-        #[arg(long)]
-        strict: bool,
-    },
 }
 
 /// Everything the `run` handler needs after clap has parsed the arguments.
@@ -161,9 +153,6 @@ fn dispatch(cli: Cli) -> Result<i32> {
                 extra_args,
             },
         ),
-        Commands::ImportLegacy { file, strict } => {
-            handle_import_legacy(&registry_path, &file, strict)
-        }
     }
 }
 
@@ -329,21 +318,6 @@ fn emit_run_failure(request: &RunRequest, error: EucliRunError) -> Result<i32> {
         eprintln!("{CLI_NAME}: {error}");
     }
     Ok(1)
-}
-
-/// Imports a legacy app registry, reporting imported and skipped entries.
-fn handle_import_legacy(registry_path: &Path, legacy_file: &Path, strict: bool) -> Result<i32> {
-    let summary = registry::import_legacy_registry(registry_path, legacy_file, strict)?;
-    let noun = if summary.imported.len() == 1 {
-        "repository"
-    } else {
-        "repositories"
-    };
-    println!("Imported {} {noun}", summary.imported.len());
-    for (id, message) in &summary.skipped {
-        eprintln!("{CLI_NAME}: warning: skipped {id}: {message}");
-    }
-    Ok(0)
 }
 
 /// Serializes `value` to stdout as JSON, pretty-printed when requested.

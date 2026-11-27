@@ -50,9 +50,8 @@ For a registered repository root `<repo_root>`, the action manifest is discovere
 1. The explicit `--manifest` override recorded at registration (resolved relative to `<repo_root>` when not absolute)
 2. `<repo_root>/eucli-run.json`
 3. `<repo_root>/.eucli-run/actions.json`
-4. `<repo_root>/.fast-window-dev-protocol/fast-window-dev-protocol.json` (legacy FastWindow compatibility)
 
-The parent directory of the discovered manifest is the base for relative `cwd` values. For legacy FastWindow repositories that base is `<repo_root>/.fast-window-dev-protocol`.
+The parent directory of the discovered manifest is the base for relative `cwd` values. An explicit `--manifest` may point anywhere under the repository root, so any custom layout (for example `custom/actions.json`) is supported.
 
 ```json
 {
@@ -77,7 +76,7 @@ The parent directory of the discovered manifest is the base for relative `cwd` v
 
 - `actions` entries are either a command string or an object with `command`, `cwd`, `env`, and `artifact`.
 - `artifact` maps receipt field names to **dotted paths** inside the JSON printed by the command's stdout; only string leaves are recorded.
-- Unknown top-level keys (such as `$comment`, `runner`) and unknown action keys (such as `storePackage`) are ignored.
+- Unknown top-level keys (such as `$comment`, `customMeta`) and unknown action keys are ignored, so manifests may carry extension fields freely.
 
 ## Commands
 
@@ -89,7 +88,6 @@ The parent directory of the discovered manifest is the base for relative `cwd` v
 | `eucli-run path <ID>` | Print only the absolute repository path. |
 | `eucli-run actions <ID> [--json]` | List sorted action names with their commands. |
 | `eucli-run run <ID> <ACTION> [--receipt] [--receipt-prefix <PREFIX>] [--json] [-- <EXTRA_ARGS>...]` | Execute an action. Extra arguments after `--` are appended to the command. |
-| `eucli-run import-legacy <FILE> [--strict]` | Import a legacy `{ "apps": { "<id>": "<abs_path>" } }` registry. Without `--strict`, invalid entries are skipped with warnings; with `--strict`, any invalid entry aborts the import without writing. |
 
 ### Run output modes
 
