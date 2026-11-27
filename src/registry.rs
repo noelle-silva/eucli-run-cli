@@ -3,13 +3,10 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use serde_json::Value;
-
 use crate::error::{EucliRunError, Result};
 use crate::manifest::{discover_manifest, load_manifest};
 use crate::types::{
-    ImportSummary, RegisterOutcome, RegistryFile, RepoEntry, RepoInspection, ResolvedRepo,
-    REGISTRY_VERSION,
+    RegisterOutcome, RegistryFile, RepoEntry, RepoInspection, ResolvedRepo, REGISTRY_VERSION,
 };
 
 /// Returns `true` when `id` is safe to use as a registry key.
@@ -169,44 +166,6 @@ pub fn inspect_all_repos(registry_path: &Path) -> Result<Vec<RepoInspection>> {
         .collect())
 }
 
-/// Imports a legacy `app-registry.json` into the current registry.
-pub fn import_legacy_registry(
-    registry_path: &Path,
-    legacy_file: &Path,
-    strict: bool,
-) -> Result<ImportSummary> {
-    let text = read_text(legacy_file, "legacy registry")?;
-    let legacy: Value = serde_json::from_str(&text)
-        .map_err(|error| invalid_registry(legacy_file, format!("invalid JSON: {error}")))?;
-    let apps = legacy
-        .get("apps")
-        .and_then(Value::as_object)
-        .ok_or_else(|| invalid_registry(legacy_file, "missing top-level `apps` object"))?;
-
-    let mut apps: Vec<(&String, &Value)> = apps.iter().collect();
-    apps.sort_by(|left, right| left.0.cmp(right.0));
-
-    let mut registry = load_registry(registry_path)?;
-    let mut summary = ImportSummary {
-        imported: Vec::new(),
-        skipped: Vec::new(),
-    };
-
-    for (id, raw_path) in apps {
-        match legacy_app_entry(id, raw_path, legacy_file) {
-            Ok(entry) => {
-                registry.repos.insert(id.clone(), entry);
-                summary.imported.push(id.clone());
-            }
-            Err(error) if strict => return Err(error),
-            Err(error) => summary.skipped.push((id.clone(), error.to_string())),
-        }
-    }
-
-    save_registry(registry_path, &registry)?;
-    Ok(summary)
-}
-
 /// Validates a loaded registry against the v1 schema.
 fn validate_registry(registry_path: &Path, file: &RegistryFile) -> Result<()> {
     if file.version != REGISTRY_VERSION {
@@ -263,34 +222,6 @@ fn inspect_entry(entry: &RepoEntry) -> Result<(PathBuf, usize)> {
     let manifest_path = discover_manifest(Path::new(&entry.path), entry.manifest.as_deref())?;
     let actions_count = load_manifest(&manifest_path)?.actions.len();
     Ok((manifest_path, actions_count))
-}
-
-/// Validates one legacy app entry and converts it into a registry entry.
-fn legacy_app_entry(id: &str, raw_path: &Value, legacy_file: &Path) -> Result<RepoEntry> {
-    if !is_safe_repo_id(id) {
-        return Err(EucliRunError::InvalidRepoId(id.to_string()));
-    }
-    let raw_path = raw_path.as_str().ok_or_else(|| {
-        invalid_registry(
-            legacy_file,
-            format!("legacy app `{id}` must map to a string path"),
-        )
-    })?;
-
-    let repo_dir = Path::new(raw_path);
-    if !repo_dir.is_absolute() {
-        return Err(EucliRunError::PathNotAbsolute(raw_path.to_string()));
-    }
-    if !repo_dir.is_dir() {
-        return Err(EucliRunError::RepoDirNotFound(raw_path.to_string()));
-    }
-
-    let normalized = normalize_lexical(repo_dir);
-    verify_repo_manifest_exists(&normalized, None)?;
-    Ok(RepoEntry {
-        path: path_to_string(&normalized),
-        manifest: None,
-    })
 }
 
 /// Discovers and fully validates the manifest a repository must expose on register.
@@ -371,17 +302,6 @@ mod tests {
         fs::create_dir_all(&repo).expect("create repo dir");
         fs::write(repo.join("eucli-run.json"), manifest).expect("write manifest");
         repo
-    }
-
-    fn write_legacy_registry(dir: &TempDir, apps: Value) -> PathBuf {
-        let path = dir.path().join("app-registry.json");
-        let document = serde_json::json!({ "apps": apps });
-        fs::write(
-            &path,
-            serde_json::to_string_pretty(&document).expect("serialize legacy registry"),
-        )
-        .expect("write legacy registry");
-        path
     }
 
     #[test]
@@ -867,98 +787,5 @@ mod tests {
         let inspections =
             inspect_all_repos(&dir.path().join("absent.json")).expect("inspect registry");
         assert!(inspections.is_empty());
-    }
-
-    #[test]
-    fn import_legacy_non_strict_imports_valid_and_skips_broken() {
-        let dir = temp_dir();
-        let path = registry_path(&dir);
-        let valid = make_repo(&dir, "valid", EMPTY_MANIFEST);
-        let missing = dir.path().join("missing");
-        let legacy = write_legacy_registry(
-            &dir,
-            serde_json::json!({
-                "valid-repo": path_to_string(&valid),
-                "missing-repo": path_to_string(&missing),
-                "bad id": path_to_string(&valid),
-                "relative-repo": "relative/path",
-                "numeric-repo": 7
-            }),
-        );
-
-        let summary = import_legacy_registry(&path, &legacy, false).expect("import legacy");
-        assert_eq!(summary.imported, ["valid-repo".to_string()]);
-        let skipped_ids: Vec<&str> = summary.skipped.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(
-            skipped_ids,
-            ["bad id", "missing-repo", "numeric-repo", "relative-repo"]
-        );
-        assert!(summary
-            .skipped
-            .iter()
-            .all(|(_, message)| !message.is_empty()));
-
-        let saved = load_registry(&path).expect("load registry");
-        assert_eq!(saved.repos.len(), 1);
-        assert_eq!(saved.repos["valid-repo"].path, path_to_string(&valid));
-        assert_eq!(saved.repos["valid-repo"].manifest, None);
-    }
-
-    #[test]
-    fn import_legacy_strict_aborts_without_writing() {
-        let dir = temp_dir();
-        let path = registry_path(&dir);
-        let valid = make_repo(&dir, "valid", EMPTY_MANIFEST);
-        let missing = dir.path().join("missing");
-        let legacy = write_legacy_registry(
-            &dir,
-            serde_json::json!({
-                "aaa-valid": path_to_string(&valid),
-                "zzz-missing": path_to_string(&missing)
-            }),
-        );
-
-        let error = import_legacy_registry(&path, &legacy, true).expect_err("strict import fails");
-        assert!(matches!(error, EucliRunError::RepoDirNotFound(_)));
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn import_legacy_strict_imports_when_all_entries_are_valid() {
-        let dir = temp_dir();
-        let path = registry_path(&dir);
-        let valid = make_repo(&dir, "valid", EMPTY_MANIFEST);
-        let legacy = write_legacy_registry(
-            &dir,
-            serde_json::json!({ "valid-repo": path_to_string(&valid) }),
-        );
-
-        let summary = import_legacy_registry(&path, &legacy, true).expect("strict import");
-        assert_eq!(summary.imported, ["valid-repo".to_string()]);
-        assert!(summary.skipped.is_empty());
-        assert!(path.exists());
-    }
-
-    #[test]
-    fn import_legacy_rejects_documents_without_apps_object() {
-        let dir = temp_dir();
-        let path = registry_path(&dir);
-        let legacy = dir.path().join("app-registry.json");
-
-        for document in [
-            serde_json::json!({}),
-            serde_json::json!({ "apps": [] }),
-            serde_json::json!([]),
-        ] {
-            fs::write(
-                &legacy,
-                serde_json::to_string(&document).expect("serialize legacy"),
-            )
-            .expect("write legacy");
-            let error =
-                import_legacy_registry(&path, &legacy, false).expect_err("malformed legacy");
-            assert!(matches!(error, EucliRunError::InvalidRegistry { .. }));
-            assert!(!path.exists());
-        }
     }
 }

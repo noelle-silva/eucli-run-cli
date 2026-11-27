@@ -9,11 +9,7 @@ use crate::error::{EucliRunError, Result};
 use crate::types::{ActionDef, LoadedManifest};
 
 /// Manifest file locations probed inside a repository root, in priority order.
-pub const CANDIDATE_MANIFESTS: &[&str] = &[
-    "eucli-run.json",
-    ".eucli-run/actions.json",
-    ".fast-window-dev-protocol/fast-window-dev-protocol.json",
-];
+pub const CANDIDATE_MANIFESTS: &[&str] = &["eucli-run.json", ".eucli-run/actions.json"];
 
 /// Locates the action manifest for a repository, honouring an explicit override.
 pub fn discover_manifest(repo_root: &Path, explicit_manifest: Option<&str>) -> Result<PathBuf> {
@@ -156,7 +152,7 @@ fn parse_action(
     }
 }
 
-/// Parses an object-form action; unknown keys (such as legacy `storePackage`) are ignored.
+/// Parses an object-form action; unknown extension keys are ignored.
 fn parse_action_object(
     name: &str,
     definition: &Map<String, Value>,
@@ -342,10 +338,8 @@ mod tests {
         let root = repo.path();
         let primary = root.join("eucli-run.json");
         let secondary = root.join(".eucli-run/actions.json");
-        let legacy = root.join(".fast-window-dev-protocol/fast-window-dev-protocol.json");
         write_fixture(&primary, "{}");
         write_fixture(&secondary, "{}");
-        write_fixture(&legacy, "{}");
 
         assert_eq!(
             discover_manifest(root, None).expect("primary manifest"),
@@ -357,12 +351,18 @@ mod tests {
             discover_manifest(root, None).expect("secondary manifest"),
             normalize_lexical(&secondary)
         );
+    }
 
-        std::fs::remove_file(&secondary).expect("remove secondary manifest");
-        assert_eq!(
-            discover_manifest(root, None).expect("legacy manifest"),
-            normalize_lexical(&legacy)
-        );
+    #[test]
+    fn manifests_outside_the_candidate_list_are_not_discovered_implicitly() {
+        let repo = tempfile::tempdir().expect("temp repo");
+        let root = repo.path();
+        write_fixture(&root.join("custom/actions.json"), "{}");
+
+        assert!(matches!(
+            discover_manifest(root, None).expect_err("no candidate manifest exists"),
+            EucliRunError::ManifestNotFound(_)
+        ));
     }
 
     #[test]
@@ -414,20 +414,20 @@ mod tests {
     }
 
     #[test]
-    fn parses_legacy_fast_window_manifest() {
+    fn parses_manifest_with_unknown_extension_keys() {
         let repo = tempfile::tempdir().expect("temp repo");
-        let protocol_dir = repo.path().join(".fast-window-dev-protocol");
-        let manifest_path = protocol_dir.join("fast-window-dev-protocol.json");
+        let manifest_path = repo.path().join("eucli-run.json");
         write_fixture(
             &manifest_path,
             r#"{
-                "$comment": "legacy protocol dictionary",
-                "runner": "node",
+                "$comment": "extension keys are ignored",
+                "runner": "unknown extension field",
+                "customMeta": true,
                 "actions": {
                     "helloworld": "echo helloworld",
                     "package": {
-                        "command": "node ../scripts/package-app.mjs",
-                        "storePackage": true,
+                        "command": "node ./scripts/package-app.mjs",
+                        "customFlag": true,
                         "artifact": {
                             "path": "zipPath",
                             "name": "zipName",
@@ -435,33 +435,33 @@ mod tests {
                         }
                     },
                     "exploded": {
-                        "command": "node ../scripts/package-app.mjs",
-                        "storePackage": { "form": "exploded", "outDir": "dist" }
+                        "command": "node ./scripts/package-app.mjs",
+                        "customFlag": { "form": "exploded", "outDir": "dist" }
                     }
                 }
             }"#,
         );
 
-        let loaded = load_manifest(&manifest_path).expect("legacy manifest loads");
+        let loaded = load_manifest(&manifest_path).expect("manifest loads");
         assert_eq!(loaded.manifest_path, normalize_lexical(&manifest_path));
-        assert_eq!(loaded.default_cwd, normalize_lexical(&protocol_dir));
+        assert_eq!(loaded.default_cwd, normalize_lexical(repo.path()));
         assert_eq!(loaded.actions.len(), 3);
 
         let helloworld = &loaded.actions["helloworld"];
         assert_eq!(helloworld.command, "echo helloworld");
-        assert_eq!(helloworld.cwd, normalize_lexical(&protocol_dir));
+        assert_eq!(helloworld.cwd, normalize_lexical(repo.path()));
         assert!(helloworld.env.is_empty());
         assert!(helloworld.artifact.is_empty());
 
         let package = &loaded.actions["package"];
-        assert_eq!(package.command, "node ../scripts/package-app.mjs");
-        assert_eq!(package.cwd, normalize_lexical(&protocol_dir));
+        assert_eq!(package.command, "node ./scripts/package-app.mjs");
+        assert_eq!(package.cwd, normalize_lexical(repo.path()));
         assert_eq!(package.artifact["path"], "zipPath");
         assert_eq!(package.artifact["name"], "zipName");
         assert_eq!(package.artifact["sha256"], "sha256");
 
         let exploded = &loaded.actions["exploded"];
-        assert_eq!(exploded.command, "node ../scripts/package-app.mjs");
+        assert_eq!(exploded.command, "node ./scripts/package-app.mjs");
         assert!(exploded.artifact.is_empty());
     }
 
