@@ -1,0 +1,13 @@
+{
+  "id": "eucli-run",
+  "name": "eucli-run",
+  "description": "Repository-agnostic, location-agnostic repository registration and command dispatch CLI",
+  "versionSource": "Cargo.toml",
+  "package": {
+    "windowsExecutable": "eucli-run.exe",
+    "include": ["README.md"]
+  },
+  "verify": {
+    "versionArgs": ["--version"]
+  }
+}
