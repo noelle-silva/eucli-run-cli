@@ -132,5 +132,3 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build --release
 ```
-
-Architecture details live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
